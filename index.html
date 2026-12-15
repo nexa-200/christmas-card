@@ -2819,10 +2819,18 @@
       function setFile(f) {
         if (!f || f.type.indexOf('image/') !== 0) return;
         fitImage(f, function (data) { slotPhotos[i] = data; img.src = data; slot.classList.add('has'); });
+        fitImage(f, function (data) {
+          slotPhotos[i] = data; img.src = data; slot.classList.add('has');
+          if (shareBox.classList.contains('open')) refreshShareUrl();
+        });
       }
       slot.querySelector('.slot-add').addEventListener('click', function () { input.click(); });
       input.addEventListener('change', function () { setFile(input.files && input.files[0]); input.value = ''; });
       slot.querySelector('.slot-x').addEventListener('click', function () { slotPhotos[i] = null; img.removeAttribute('src'); slot.classList.remove('has'); });
+      slot.querySelector('.slot-x').addEventListener('click', function () {
+        slotPhotos[i] = null; img.removeAttribute('src'); slot.classList.remove('has');
+        if (shareBox.classList.contains('open')) refreshShareUrl();
+      });
       ['dragenter', 'dragover'].forEach(function (n) { slot.addEventListener(n, function (e) { e.preventDefault(); slot.classList.add('drag'); }); });
       ['dragleave', 'drop'].forEach(function (n) { slot.addEventListener(n, function (e) { e.preventDefault(); slot.classList.remove('drag'); }); });
       slot.addEventListener('drop', function (e) { setFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]); });
@@ -2966,6 +2974,7 @@
     var allowedStickers = { stHolly: 1, heart: 1, stStar: 1, stCane: 1, gift: 1, stTree: 1, stFlake: 1, stHat: 1, stSpark: 1 };
     var shareUrlInput = $('shareUrl'), shareStatus = $('shareStatus'), sharePhotosChk = $('sharePhotosChk');
     var btnCopyLink = $('btnCopyLink'), btnNativeShare = $('btnNativeShare');
+    var btnCopyLink = $('btnCopyLink'), btnNativeShare = $('btnNativeShare'), latestShareUrl = '';
     if (navigator.share) btnNativeShare.hidden = false;
 
     function getSignParts() {
@@ -2977,306 +2986,348 @@
     }
 
     function shrinkPhoto(dataUrl, cb) {
-      var img = new Image();
-      img.onload = function () {
-        var max = 200, r = Math.min(1, max / Math.max(img.width, img.height));
-        var c = document.createElement('canvas'); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        cb(c.toDataURL('image/jpeg', 0.56));
-      };
-      img.onerror = function () { cb(null); };
-      img.src = dataUrl;
-    }
+      function shrinkPhoto(dataUrl, maxDim, quality, cb) {
+        var img = new Image();
+        img.onload = function () {
+          var max = 200, r = Math.min(1, max / Math.max(img.width, img.height));
+          var c = document.createElement('canvas'); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          cb(c.toDataURL('image/jpeg', 0.56));
+          var r = Math.min(1, maxDim / Math.max(img.width, img.height));
+          var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * r)); c.height = Math.max(1, Math.round(img.height * r));
+          var ctx = c.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          cb(c.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = function () { cb(null); };
+        img.src = dataUrl;
+      }
 
-    function collectState(includePhotos, compactPhotos, cb) {
-      var sp = getSignParts(), lay = photos.getAttribute('data-layout') || 'classic';
-      var stList = [];
-      for (var i = 0; i < backStickers.children.length; i++) {
-        var elSt = backStickers.children[i], isTag = elSt.classList.contains('is-tag');
-        stList.push({
-          t: isTag ? 1 : 0,
-          id: isTag ? '' : (elSt.dataset.id || ''),
-          tx: isTag ? (elSt.querySelector('span') ? elSt.querySelector('span').textContent : '') : '',
-          x: Math.round(parseFloat(elSt.style.left) || 170),
-          y: Math.round(parseFloat(elSt.style.top) || 200),
-          sc: +(parseFloat(elSt.dataset.sc) || 1).toFixed(2),
-          r: Math.round(parseFloat(elSt.dataset.r) || 0)
-        });
-      }
-      var st = {
-        g: $('greet').textContent,
-        m: $('msg').textContent,
-        s0: sp.s0,
-        s1: sp.s1,
-        l: lay,
-        th: back.getAttribute('data-theme') || 'ivory',
-        f: back.getAttribute('data-font') || 'script',
-        b: back.getAttribute('data-border') || 'dashed',
-        k: stList,
-        p: []
-      };
-      var count = layoutCounts[lay] || 0;
-      if (!includePhotos || count === 0) { cb(st); return; }
-      var active = slotPhotos.slice(0, count);
-      if (!compactPhotos) { st.p = active; cb(st); return; }
-      var out = new Array(count), pending = 0;
-      for (var j = 0; j < count; j++) {
-        if (!active[j]) { out[j] = null; continue; }
-        pending++;
-        (function (idx, src) {
-          shrinkPhoto(src, function (tiny) {
-            out[idx] = tiny;
-            if (--pending === 0) { st.p = out; cb(st); }
+      function collectState(includePhotos, compactPhotos, cb) {
+        var sp = getSignParts(), lay = photos.getAttribute('data-layout') || 'classic';
+        var stList = [];
+        for (var i = 0; i < backStickers.children.length; i++) {
+          var elSt = backStickers.children[i], isTag = elSt.classList.contains('is-tag');
+          stList.push({
+            t: isTag ? 1 : 0,
+            id: isTag ? '' : (elSt.dataset.id || ''),
+            tx: isTag ? (elSt.querySelector('span') ? elSt.querySelector('span').textContent : '') : '',
+            x: Math.round(parseFloat(elSt.style.left) || 170),
+            y: Math.round(parseFloat(elSt.style.top) || 200),
+            sc: +(parseFloat(elSt.dataset.sc) || 1).toFixed(2),
+            r: Math.round(parseFloat(elSt.dataset.r) || 0)
           });
-        })(j, active[j]);
-      }
+        }
+        var st = {
+          g: $('greet').textContent,
+          m: $('msg').textContent,
+          s0: sp.s0,
+          s1: sp.s1,
+          l: lay,
+          th: back.getAttribute('data-theme') || 'ivory',
+          f: back.getAttribute('data-font') || 'script',
+          b: back.getAttribute('data-border') || 'dashed',
+          k: stList,
+          p: []
+        };
+        var count = layoutCounts[lay] || 0;
+        if (!includePhotos || count === 0) { cb(st); return; }
+        var active = slotPhotos.slice(0, count);
+        if (!compactPhotos) { st.p = active; cb(st); return; }
+        var out = new Array(count), pending = 0;
+        var photoNum = active.filter(Boolean).length;
+        if (photoNum === 0) { st.p = []; cb(st); return; }
+        var maxDim = photoNum <= 1 ? 220 : (photoNum === 2 ? 170 : 140);
+        var qual = photoNum <= 1 ? 0.56 : 0.48;
+        var out = new Array(count), pending = 1;
+        function done() {
+          if (--pending === 0) { st.p = out; cb(st); }
+        }
+        for (var j = 0; j < count; j++) {
+          if (!active[j]) { out[j] = null; continue; }
+          pending++;
+          (function (idx, src) {
+            shrinkPhoto(src, function (tiny) {
+              shrinkPhoto(src, maxDim, qual, function (tiny) {
+                out[idx] = tiny;
+                if (--pending === 0) { st.p = out; cb(st); }
+                done();
+              });
+            })(j, active[j]);
+          }
       if (pending === 0) { st.p = out; cb(st); }
-    }
+          done();
+        }
 
-    function bytesToB64Url(bytes) {
-      var bin = '';
-      for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    }
+        function bytesToB64Url(bytes) {
+          var bin = '';
+          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
 
-    function b64UrlToBytes(str) {
-      var b64 = str.replace(/-/g, '+').replace(/_/g, '/');
-      while (b64.length % 4) b64 += '=';
-      var bin = atob(b64), bytes = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return bytes;
-    }
+        function b64UrlToBytes(str) {
+          var b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+          while (b64.length % 4) b64 += '=';
+          var bin = atob(b64), bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return bytes;
+        }
 
-    function encodeState(obj, cb) {
-      var raw = new TextEncoder().encode(JSON.stringify(obj));
-      if (typeof CompressionStream === 'function') {
-        try {
-          var cs = new CompressionStream('deflate-raw');
-          var w = cs.writable.getWriter();
-          w.write(raw); w.close();
-          new Response(cs.readable).arrayBuffer().then(function (buf) {
-            cb('c1.' + bytesToB64Url(new Uint8Array(buf)));
-          })['catch'](function () {
-            cb('c0.' + bytesToB64Url(raw));
-          });
-          return;
-        } catch (e) { }
-      }
+        function encodeState(obj, cb) {
+          var raw = new TextEncoder().encode(JSON.stringify(obj));
+          if (typeof CompressionStream === 'function') {
+            try {
+              var cs = new CompressionStream('deflate-raw');
+              var w = cs.writable.getWriter();
+              w.write(raw); w.close();
+              new Response(cs.readable).arrayBuffer().then(function (buf) {
+                var stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+                new Response(stream).arrayBuffer().then(function (buf) {
+                  cb('c1.' + bytesToB64Url(new Uint8Array(buf)));
+                })['catch'](function () {
+                  cb('c0.' + bytesToB64Url(raw));
+                });
+                return;
+              } catch (e) { }
+            }
       cb('c0.' + bytesToB64Url(raw));
-    }
+          }
 
-    function decodeState(token, cb) {
-      if (!token || token.length < 4) { cb(null); return; }
-      var mode = token.slice(0, 3), payload = token.slice(3);
-      try {
-        var bytes = b64UrlToBytes(payload);
-        if (mode === 'c1.' && typeof DecompressionStream === 'function') {
-          var ds = new DecompressionStream('deflate-raw');
-          var w = ds.writable.getWriter();
-          w.write(bytes); w.close();
-          new Response(ds.readable).arrayBuffer().then(function (buf) {
-            cb(JSON.parse(new TextDecoder().decode(buf)));
-          })['catch'](function () { cb(null); });
-          return;
-        }
+          function decodeState(token, cb) {
+            if (!token || token.length < 4) { cb(null); return; }
+            var mode = token.slice(0, 3), payload = token.slice(3);
+            try {
+              var bytes = b64UrlToBytes(payload);
+              if (mode === 'c1.' && typeof DecompressionStream === 'function') {
+                var ds = new DecompressionStream('deflate-raw');
+                var w = ds.writable.getWriter();
+                w.write(bytes); w.close();
+                new Response(ds.readable).arrayBuffer().then(function (buf) {
+                  var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+                  new Response(stream).arrayBuffer().then(function (buf) {
+                    cb(JSON.parse(new TextDecoder().decode(buf)));
+                  })['catch'](function () { cb(null); });
+                  return;
+                }
         if (mode === 'c0.') {
-          cb(JSON.parse(new TextDecoder().decode(bytes)));
-          return;
-        }
-      } catch (e) { }
-      cb(null);
-    }
+                  cb(JSON.parse(new TextDecoder().decode(bytes)));
+                  return;
+                }
+              } catch (e) { }
+              cb(null);
+            }
 
     function markChip(containerId, attr, val) {
-      var box = $(containerId);
-      if (!box) return;
-      box.querySelectorAll('.chip').forEach(function (c) {
-        c.classList.toggle('active', c.getAttribute(attr) === val);
-      });
-    }
+              var box = $(containerId);
+              if (!box) return;
+              box.querySelectorAll('.chip').forEach(function (c) {
+                c.classList.toggle('active', c.getAttribute(attr) === val);
+              });
+            }
 
-    function applyState(st) {
-      if (!st || typeof st !== 'object') return;
-      if (typeof st.g === 'string') $('greet').textContent = st.g;
-      if (typeof st.m === 'string') $('msg').textContent = st.m;
-      if (typeof st.s0 === 'string' || typeof st.s1 === 'string') {
-        var signEl = $('sign'), sm = document.createElement('small');
-        sm.textContent = typeof st.s0 === 'string' ? st.s0 : 'With love,';
-        signEl.textContent = '';
-        signEl.appendChild(sm);
-        signEl.appendChild(document.createTextNode(typeof st.s1 === 'string' ? st.s1 : 'Your Name'));
-      }
-      if (st.th && { ivory: 1, crimson: 1, pine: 1, frost: 1 }[st.th]) {
-        back.setAttribute('data-theme', st.th); markChip('themeBtns', 'data-theme', st.th);
-      }
-      if (st.f && { script: 1, brush: 1, hand: 1, serif: 1 }[st.f]) {
-        back.setAttribute('data-font', st.f); markChip('fontBtns', 'data-font', st.f);
-      }
-      if (st.b && { dashed: 1, double: 1, solid: 1, minimal: 1 }[st.b]) {
-        back.setAttribute('data-border', st.b); markChip('borderBtns', 'data-border', st.b);
-      }
-      if (Array.isArray(st.p)) {
-        for (var i = 0; i < 4; i++) {
-          var pv = st.p[i];
-          slotPhotos[i] = (typeof pv === 'string' && pv.indexOf('data:image/') === 0) ? pv : null;
-        }
-      }
-      var lay = (st.l && layoutCounts.hasOwnProperty(st.l)) ? st.l : 'classic';
-      setLayout(lay);
-      markChip('layoutBtns', 'data-layout', lay);
+            function applyState(st) {
+              if (!st || typeof st !== 'object') return;
+              if (typeof st.g === 'string') $('greet').textContent = st.g;
+              if (typeof st.m === 'string') $('msg').textContent = st.m;
+              if (typeof st.s0 === 'string' || typeof st.s1 === 'string') {
+                var signEl = $('sign'), sm = document.createElement('small');
+                sm.textContent = typeof st.s0 === 'string' ? st.s0 : 'With love,';
+                signEl.textContent = '';
+                signEl.appendChild(sm);
+                signEl.appendChild(document.createTextNode(typeof st.s1 === 'string' ? st.s1 : 'Your Name'));
+              }
+              if (st.th && { ivory: 1, crimson: 1, pine: 1, frost: 1 }[st.th]) {
+                back.setAttribute('data-theme', st.th); markChip('themeBtns', 'data-theme', st.th);
+              }
+              if (st.f && { script: 1, brush: 1, hand: 1, serif: 1 }[st.f]) {
+                back.setAttribute('data-font', st.f); markChip('fontBtns', 'data-font', st.f);
+              }
+              if (st.b && { dashed: 1, double: 1, solid: 1, minimal: 1 }[st.b]) {
+                back.setAttribute('data-border', st.b); markChip('borderBtns', 'data-border', st.b);
+              }
+              if (Array.isArray(st.p)) {
+                for (var i = 0; i < 4; i++) {
+                  var pv = st.p[i];
+                  slotPhotos[i] = (typeof pv === 'string' && pv.indexOf('data:image/') === 0) ? pv : null;
+                }
+              }
+              var lay = (st.l && layoutCounts.hasOwnProperty(st.l)) ? st.l : 'classic';
+              setLayout(lay);
+              markChip('layoutBtns', 'data-layout', lay);
 
-      backStickers.innerHTML = ''; selSticker = null;
-      if (Array.isArray(st.k)) {
-        st.k.forEach(function (item) {
-          if (!item || typeof item !== 'object') return;
-          if (item.t) {
-            spawnSticker({ tag: true, text: String(item.tx || 'Merry & Bright'), x: Number(item.x), y: Number(item.y), sc: Number(item.sc), r: Number(item.r), silent: true });
-          } else if (allowedStickers[item.id]) {
-            spawnSticker({ id: item.id, x: Number(item.x), y: Number(item.y), sc: Number(item.sc), r: Number(item.r), silent: true });
-          }
-        });
-      }
-      sharedMode = true;
-      if (!isOpen) hint.textContent = 'Tap the red cover to open your personalized Christmas card!';
-    }
+              backStickers.innerHTML = ''; selSticker = null;
+              if (Array.isArray(st.k)) {
+                st.k.forEach(function (item) {
+                  if (!item || typeof item !== 'object') return;
+                  if (item.t) {
+                    spawnSticker({ tag: true, text: String(item.tx || 'Merry & Bright'), x: Number(item.x), y: Number(item.y), sc: Number(item.sc), r: Number(item.r), silent: true });
+                  } else if (allowedStickers[item.id]) {
+                    spawnSticker({ id: item.id, x: Number(item.x), y: Number(item.y), sc: Number(item.sc), r: Number(item.r), silent: true });
+                  }
+                });
+              }
+              sharedMode = true;
+              if (!isOpen) hint.textContent = 'Tap the red cover to open your personalized Christmas card!';
+            }
 
-    function refreshShareUrl() {
-      shareUrlInput.value = 'Building link...';
-      var withPhotos = sharePhotosChk.checked;
-      collectState(withPhotos, true, function (st) {
-        encodeState(st, function (token) {
-          var base = location.href.split('#')[0];
-          var full = base + '#c=' + token;
-          shareUrlInput.value = full;
-          var hasPhotos = Array.isArray(st.p) && st.p.some(Boolean);
-          var msg = 'Link ready (' + full.length + ' chars)';
-          if (location.protocol === 'file:') msg += ' — open on your live Netlify URL to share links online, or use Download Card (.html).';
-          else if (hasPhotos && full.length > 8000) msg += ' — includes compressed photo thumbnails. For full-quality photos, use Download Card (.html).';
-          else msg += ' — includes your message, layout, theme, and stickers.';
-          shareStatus.textContent = msg;
-        });
-      });
-    }
+            function refreshShareUrl() {
+              latestShareUrl = '';
+              shareUrlInput.value = 'Building link...';
+              var withPhotos = sharePhotosChk.checked;
+              collectState(withPhotos, true, function (st) {
+                encodeState(st, function (token) {
+                  var base = location.href.split('#')[0];
+                  var full = base + '#c=' + token;
+                  latestShareUrl = full;
+                  shareUrlInput.value = full;
+                  var hasPhotos = Array.isArray(st.p) && st.p.some(Boolean);
+                  var photoCount = Array.isArray(st.p) ? st.p.filter(Boolean).length : 0;
+                  var msg = 'Link ready (' + full.length + ' chars)';
+                  if (location.protocol === 'file:') msg += ' — open on your live Netlify URL to share links online, or use Download Card (.html).';
+                  else if (hasPhotos && full.length > 8000) msg += ' — includes compressed photo thumbnails. For full-quality photos, use Download Card (.html).';
+                  if (photoCount > 0) msg += ' — includes ' + photoCount + ' photo thumbnail' + (photoCount > 1 ? 's' : '') + '.';
+                  else msg += ' — includes your message, layout, theme, and stickers.';
+                  if (location.protocol === 'file:') msg += ' (Use on your live GitHub Pages site to share online, or Download Card .html.)';
+                  else if (photoCount > 0 && full.length > 6000) msg += ' Note: some chat apps cut off long photo links—use Download Card (.html) or PDF if needed.';
+                  shareStatus.textContent = msg;
+                });
+              });
+            }
 
-    sharePhotosChk.addEventListener('change', refreshShareUrl);
-    btnCopyLink.addEventListener('click', function () {
-      var val = shareUrlInput.value;
-      if (!val || val === 'Building link...') return;
-      function done() {
-        btnCopyLink.textContent = 'Copied!';
-        setTimeout(function () { btnCopyLink.textContent = 'Copy link'; }, 1800);
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(val).then(done)['catch'](function () {
-          shareUrlInput.select(); document.execCommand('copy'); done();
-        });
-      } else {
-        shareUrlInput.select(); document.execCommand('copy'); done();
-      }
-    });
-    btnNativeShare.addEventListener('click', function () {
-      var val = shareUrlInput.value;
-      if (!val || val === 'Building link...' || !navigator.share) return;
-      navigator.share({ title: 'Merry Christmas!', text: 'I made a personalized Christmas card for you:', url: val })['catch'](function () { });
-    });
+            sharePhotosChk.addEventListener('change', refreshShareUrl);
+            btnCopyLink.addEventListener('click', function () {
+              var val = shareUrlInput.value;
+              var val = latestShareUrl || shareUrlInput.value;
+              if (!val || val === 'Building link...') return;
+              function done() {
+                btnCopyLink.textContent = 'Copied!';
+                setTimeout(function () { btnCopyLink.textContent = 'Copy link'; }, 1800);
+              }
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(val).then(done)['catch'](function () {
+                  shareUrlInput.select(); document.execCommand('copy'); done();
+                });
+              } else {
+                shareUrlInput.select(); document.execCommand('copy'); done();
+              }
+            });
+            btnNativeShare.addEventListener('click', function () {
+              var val = shareUrlInput.value;
+              var val = latestShareUrl || shareUrlInput.value;
+              if (!val || val === 'Building link...' || !navigator.share) return;
+              navigator.share({ title: 'Merry Christmas!', text: 'I made a personalized Christmas card for you:', url: val })['catch'](function () { });
+            });
 
-    var printCoverSlot = $('printCoverSlot'), printInsideSlot = $('printInsideSlot');
-    var pageRightEl = document.querySelector('.page-right'), coverEl = $('cover'), bookEl = $('book');
-    var wasPoppedBeforePrint = false, inPrintMode = false;
+            var printCoverSlot = $('printCoverSlot'), printInsideSlot = $('printInsideSlot');
+            var pageRightEl = document.querySelector('.page-right'), coverEl = $('cover'), bookEl = $('book');
+            var wasPoppedBeforePrint = false, inPrintMode = false;
 
-    function enterPrintMode() {
-      if (inPrintMode) return;
-      inPrintMode = true;
-      selectSticker(null);
-      wasPoppedBeforePrint = scene.classList.contains('popped');
-      scene.classList.add('popped');
-      printCoverSlot.appendChild(front);
-      printInsideSlot.appendChild(back);
-      printInsideSlot.appendChild(pageRightEl);
-    }
+            function enterPrintMode() {
+              if (inPrintMode) return;
+              inPrintMode = true;
+              selectSticker(null);
+              wasPoppedBeforePrint = scene.classList.contains('popped');
+              scene.classList.add('popped');
+              printCoverSlot.appendChild(front);
+              printInsideSlot.appendChild(back);
+              printInsideSlot.appendChild(pageRightEl);
+            }
 
-    function exitPrintMode() {
-      if (!inPrintMode) return;
-      inPrintMode = false;
-      bookEl.insertBefore(pageRightEl, coverEl);
-      coverEl.appendChild(front);
-      coverEl.appendChild(back);
-      if (!wasPoppedBeforePrint) scene.classList.remove('popped');
-    }
+            function exitPrintMode() {
+              if (!inPrintMode) return;
+              inPrintMode = false;
+              bookEl.insertBefore(pageRightEl, coverEl);
+              coverEl.appendChild(front);
+              coverEl.appendChild(back);
+              if (!wasPoppedBeforePrint) scene.classList.remove('popped');
+            }
 
-    window.addEventListener('beforeprint', enterPrintMode);
-    window.addEventListener('afterprint', exitPrintMode);
+            window.addEventListener('beforeprint', enterPrintMode);
+            window.addEventListener('afterprint', exitPrintMode);
 
-    $('btnDownloadPdf').addEventListener('click', function () {
-      enterPrintMode();
-      window.print();
-    });
+            $('btnDownloadPdf').addEventListener('click', function () {
+              enterPrintMode();
+              window.print();
+            });
 
-    $('btnDownloadCard').addEventListener('click', function () {
-      exitPrintMode();
-      collectState(true, false, function (st) {
-        var clone = document.documentElement.cloneNode(true);
-        var clearIds = ['frontTree', 'frontSparkles', 'starsBg', 'fairyLights', 'photos', 'backStickers'];
-        clearIds.forEach(function (id) {
-          var n = clone.querySelector('#' + id);
-          if (!n) return;
-          if (id === 'fairyLights') {
-            var wire = n.querySelector('path'), defs = n.querySelector('defs');
-            n.innerHTML = '';
-            if (defs) n.appendChild(defs);
-            if (wire) n.appendChild(wire);
-          } else {
-            n.innerHTML = '';
-          }
-        });
-        var tEl = clone.querySelector('#tree');
-        if (tEl) tEl.innerHTML = '<div class="trunk"></div>';
-        ['stage', 'book', 'scene', 'customizer', 'shareBox'].forEach(function (id) {
-          var n = clone.querySelector('#' + id);
-          if (n) n.classList.remove('is-open', 'open', 'popped');
-        });
-        var bCard = clone.querySelector('#btnCard'); if (bCard) bCard.textContent = 'Open card';
-        var bCust = clone.querySelector('#btnCust'); if (bCust) { bCust.classList.remove('primary'); bCust.setAttribute('aria-expanded', 'false'); }
-        var bShare = clone.querySelector('#btnShare'); if (bShare) { bShare.classList.remove('primary'); bShare.setAttribute('aria-expanded', 'false'); }
-        var hEl = clone.querySelector('#hint'); if (hEl) hEl.textContent = 'Tap the red cover to open your personalized Christmas card!';
-        var stg = clone.querySelector('#stage'); if (stg) stg.removeAttribute('style');
-        var bk = clone.querySelector('#book'); if (bk) bk.removeAttribute('style');
-        var injected = clone.querySelector('#injectedCardState');
-        if (injected) injected.remove();
-        var scTag = document.createElement('script');
-        scTag.id = 'injectedCardState';
-        scTag.textContent = 'window.__CARD_STATE__=' + JSON.stringify(st).replace(/</g, '\\u003c') + ';';
-        var scripts = clone.querySelectorAll('script');
-        var mainScript = scripts[scripts.length - 1];
-        mainScript.parentNode.insertBefore(scTag, mainScript);
-        var htmlOut = '<!DOCTYPE html>\n' + clone.outerHTML;
-        var blob = new Blob([htmlOut], { type: 'text/html;charset=utf-8' });
-        var url = URL.createObjectURL(blob), a = document.createElement('a');
-        a.href = url; a.download = 'christmas-card.html';
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
-      });
-    });
+            $('btnDownloadCard').addEventListener('click', function () {
+              exitPrintMode();
+              collectState(true, false, function (st) {
+                var clone = document.documentElement.cloneNode(true);
+                var clearIds = ['frontTree', 'frontSparkles', 'starsBg', 'fairyLights', 'photos', 'backStickers'];
+                clearIds.forEach(function (id) {
+                  var n = clone.querySelector('#' + id);
+                  if (!n) return;
+                  if (id === 'fairyLights') {
+                    var wire = n.querySelector('path'), defs = n.querySelector('defs');
+                    n.innerHTML = '';
+                    if (defs) n.appendChild(defs);
+                    if (wire) n.appendChild(wire);
+                  } else {
+                    n.innerHTML = '';
+                  }
+                });
+                var tEl = clone.querySelector('#tree');
+                if (tEl) tEl.innerHTML = '<div class="trunk"></div>';
+                ['stage', 'book', 'scene', 'customizer', 'shareBox'].forEach(function (id) {
+                  var n = clone.querySelector('#' + id);
+                  if (n) n.classList.remove('is-open', 'open', 'popped');
+                });
+                var bCard = clone.querySelector('#btnCard'); if (bCard) bCard.textContent = 'Open card';
+                var bCust = clone.querySelector('#btnCust'); if (bCust) { bCust.classList.remove('primary'); bCust.setAttribute('aria-expanded', 'false'); }
+                var bShare = clone.querySelector('#btnShare'); if (bShare) { bShare.classList.remove('primary'); bShare.setAttribute('aria-expanded', 'false'); }
+                var hEl = clone.querySelector('#hint'); if (hEl) hEl.textContent = 'Tap the red cover to open your personalized Christmas card!';
+                var stg = clone.querySelector('#stage'); if (stg) stg.removeAttribute('style');
+                var bk = clone.querySelector('#book'); if (bk) bk.removeAttribute('style');
+                var injected = clone.querySelector('#injectedCardState');
+                if (injected) injected.remove();
+                var scTag = document.createElement('script');
+                scTag.id = 'injectedCardState';
+                scTag.textContent = 'window.__CARD_STATE__=' + JSON.stringify(st).replace(/</g, '\\u003c') + ';';
+                var scripts = clone.querySelectorAll('script');
+                var mainScript = scripts[scripts.length - 1];
+                mainScript.parentNode.insertBefore(scTag, mainScript);
+                var htmlOut = '<!DOCTYPE html>\n' + clone.outerHTML;
+                var blob = new Blob([htmlOut], { type: 'text/html;charset=utf-8' });
+                var url = URL.createObjectURL(blob), a = document.createElement('a');
+                a.href = url; a.download = 'christmas-card.html';
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+              });
+            });
 
-    if (window.__CARD_STATE__) {
-      applyState(window.__CARD_STATE__);
-    } else if (location.hash && location.hash.indexOf('#c=') === 0) {
-      decodeState(location.hash.slice(3), function (st) {
-        if (st) applyState(st);
-      });
-    }
+            function loadFromHash() {
+              if (location.hash && location.hash.indexOf('#c=') === 0) {
+                decodeState(location.hash.slice(3), function (st) {
+                  if (st) applyState(st);
+                });
+              }
+            }
 
-    /* keep pasted text plain in editable fields */
-    ['greet', 'msg', 'sign'].forEach(function (id) {
-      $(id).addEventListener('paste', function (e) {
-        e.preventDefault();
-        var t = (e.clipboardData || window.clipboardData).getData('text');
-        document.execCommand('insertText', false, t);
-      });
-    });
-    $('greet').addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+            if (window.__CARD_STATE__) {
+              applyState(window.__CARD_STATE__);
+            } else if (location.hash && location.hash.indexOf('#c=') === 0) {
+              decodeState(location.hash.slice(3), function (st) {
+                if (st) applyState(st);
+              });
+            } else {
+              loadFromHash();
+            }
+            window.addEventListener('hashchange', loadFromHash);
 
-    resizeAll();
-    requestAnimationFrame(frame);
-  })();
+            /* keep pasted text plain in editable fields */
+            ['greet', 'msg', 'sign'].forEach(function (id) {
+              $(id).addEventListener('paste', function (e) {
+                e.preventDefault();
+                var t = (e.clipboardData || window.clipboardData).getData('text');
+                document.execCommand('insertText', false, t);
+              });
+            });
+            $('greet').addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+
+            resizeAll();
+            requestAnimationFrame(frame);
+          }) ();
 </script>
